@@ -113,3 +113,23 @@ USING (
   AND (member_id=auth.uid() OR public.current_role()='admin')
  )
 );
+
+-- Allow director to privatize an existing series atomically; AFTER UPDATE trigger
+-- narrows all linked videos to an empty audience in the same transaction.
+CREATE OR REPLACE FUNCTION public.nabt_video_series_guard()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $function$
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.profiles p WHERE p.id=auth.uid()
+   AND p.role IN ('director','admin') AND p.active AND p.approval_status='approved')
+ THEN RAISE EXCEPTION 'Active administrator required'; END IF;
+ IF new.director_only AND public.current_role()<>'director'
+ THEN RAISE EXCEPTION 'Only director may create private series'; END IF;
+ IF TG_OP='UPDATE' AND NOT new.director_only AND EXISTS(
+  SELECT 1 FROM public.resource_videos v WHERE v.series_id=new.id
+    AND NOT (v.nabt_groups <@ new.nabt_groups)
+ ) THEN RAISE EXCEPTION 'Change video visibility before restricting series'; END IF;
+ IF TG_OP='INSERT' THEN new.created_by=auth.uid();new.created_at=now();
+ ELSE new.created_by=old.created_by;new.created_at=old.created_at;END IF;
+ new.updated_at=now();RETURN new;
+END
+$function$;
