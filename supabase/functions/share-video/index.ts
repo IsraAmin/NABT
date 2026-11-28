@@ -13,24 +13,24 @@ Deno.serve(async request=>{
   query.searchParams.set('id','eq.'+id);
   query.searchParams.set('is_published','eq.true');
   query.searchParams.set('access_status','eq.available');
-  query.searchParams.set('select','id,title,description,youtube_id,source_url,nabt_groups,series_id');
+  query.searchParams.set('select','id,title,description,youtube_id,source_url,nabt_groups,series_id,admin_only');
   query.searchParams.set('limit','1');
   const response=await fetch(query,{headers:{apikey:secret,Authorization:'Bearer '+secret}});
   if(!response.ok)return new Response('Unavailable',{status:503});
   const entries=await response.json();
   const video=entries[0];
-  if(!video)return new Response('Not found',{status:404,headers:{'Cache-Control':'no-store'}});
+  if(!video||video.admin_only===true)return new Response('Not found',{status:404,headers:{'Cache-Control':'no-store'}});
   // Public previews must never reveal private series videos.
   if(!Array.isArray(video.nabt_groups)||video.nabt_groups.length===0)return new Response('Not found',{status:404,headers:{'Cache-Control':'no-store'}});
   if(video.series_id){
     const seriesQuery=new URL(base+'/rest/v1/video_series');
     seriesQuery.searchParams.set('id','eq.'+video.series_id);
-    seriesQuery.searchParams.set('select','director_only');
+    seriesQuery.searchParams.set('select','director_only,admin_only');
     seriesQuery.searchParams.set('limit','1');
     const check=await fetch(seriesQuery,{headers:{apikey:secret,Authorization:'Bearer '+secret}});
     if(!check.ok)return new Response('Unavailable',{status:503});
     const series=await check.json();
-    if(!series?.length||series[0].director_only===true)return new Response('Not found',{status:404,headers:{'Cache-Control':'no-store'}});
+    if(!series?.length||(series[0].director_only===true||series[0].admin_only===true))return new Response('Not found',{status:404,headers:{'Cache-Control':'no-store'}});
   }
   const site=(Deno.env.get('NABT_SITE_URL')||'https://israamin.github.io/NABT/').replace(/\/?$/,'/');
   const target=new URL(site);
