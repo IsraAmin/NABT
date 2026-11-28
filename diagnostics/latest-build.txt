@@ -1,10 +1,10 @@
 NABT build diagnostics
-Source commit: f549ff3554869265ad62052d665450330c0ed42f
+Source commit: 49de50917921cef36119880691f7bccc3b5744f0
 Exit code: 0
 --- Last 100 build log lines ---
 npm warn deprecated glob@11.1.0: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
-added 370 packages in 14s
+added 370 packages in 13s
 
 > nabt@0.1.0 build
 > tsc -b && vite build
@@ -17,4 +17,4 @@ computing gzip size...
 [2mdist/[22m[32mindex.html                 [39m[1m[2m  2.78 kB[22m[1m[22m[2m │ gzip:  1.42 kB[22m
 [2mdist/[22m[2massets/[22m[35mindex-CuFiwYGl.css  [39m[1m[2m136.06 kB[22m[1m[22m[2m │ gzip: 25.07 kB[22m
 [2mdist/[22m[2massets/[22m[36mindex-bceOFs5b.js   [39m[1m[2m267.91 kB[22m[1m[22m[2m │ gzip: 85.43 kB[22m
-[32m✓ built in 2.48s[39m
+[32m✓ built in 2.37s[39m
