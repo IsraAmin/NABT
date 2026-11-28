@@ -101,3 +101,14 @@
 .nabt-ai-history-delete{border:0;background:none;color:#a66666;padding:0 10px;display:grid;place-items:center}
 .nabt-ai-history-delete:hover{background:#ffebeb}
 .nabt-ai-history-empty{padding:15px;text-align:center;color:var(--muted,#75867c);font-size:12px}
+
+
+/* Rich, read-only analytical tables in the floating assistant. */
+.nabt-ai-bubble.nabt-ai-bubble-wide{max-width:min(100%,340px);width:100%;min-width:0}
+.nabt-ai-table-wrap{overflow-x:auto;overscroll-behavior-x:contain;max-width:100%;margin-top:11px;border:1px solid var(--line,#e7ece7);border-radius:11px;scrollbar-width:thin}
+.nabt-ai-result-table{border-collapse:separate;border-spacing:0;min-width:100%;width:max-content;max-width:none;font-size:10px;line-height:1.7;white-space:nowrap;background:var(--surface,#fff)}
+.nabt-ai-result-table th{background:#e9f4ec;color:#14523a;text-align:right;font-weight:800;padding:7px 10px;position:sticky;top:0}
+.nabt-ai-result-table td{color:var(--ink,#23382e);padding:7px 10px;border-top:1px solid var(--line,#e7ece7)}
+.nabt-ai-result-table tr:nth-child(even) td{background:var(--canvas,#f8faf7)}
+.nabt-ai-table-wrap>small{display:block;color:var(--muted,#75867c);padding:6px 10px}
+.nabt-private-series-note{display:flex;align-items:center;gap:7px;background:#f7f1dd;color:#7d5c17;border:1px solid #ecdca7;border-radius:12px;padding:10px 13px;font-size:12px;margin-bottom:12px}

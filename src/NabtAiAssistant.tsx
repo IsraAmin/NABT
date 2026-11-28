@@ -5,7 +5,8 @@ import './nabt-ai.css';
 
 type Role='director'|'admin';
 type Status={enabled:boolean;configured:boolean;remaining:number;limit:number;model:string};
-type AssistantMessage={id:string|number;role:'assistant'|'user';text:string;values?:Record<string,string|number|null>};
+type AiResultTable={columns:string[];rows:(string|number|null)[][];total:number};
+type AssistantMessage={id:string|number;role:'assistant'|'user';text:string;values?:Record<string,string|number|null>;table?:AiResultTable};
 type SavedChat={id:string;title:string;updated_at:string};
 type AiSettings={enabled:boolean;model:string;admin_daily_limit:number;director_daily_limit:number;allow_member_names:boolean;allow_university:boolean;allow_phone:boolean;allow_email:boolean;key1_configured:boolean;key2_configured:boolean};
 const starter:AssistantMessage={id:1,role:'assistant',text:'السلام عليكم ورحمة الله وبركاته 💚\nمعاكِ مساعد نَبْت، تفضّلي بسؤالك!'};
@@ -45,7 +46,7 @@ export function NabtAiAssistant({role}:{role:Role}){
   try{
    const {data,error}=await supabase.from('nabt_ai_chat_messages').select('id,role,body,value_cards').eq('chat_id',id).order('created_at',{ascending:true}).order('id',{ascending:true}).limit(250);
    if(error)throw error;
-   setMessages((data||[]).map(row=>({id:row.id,role:row.role as 'user'|'assistant',text:row.body,values:row.role==='assistant'&&row.value_cards&&typeof row.value_cards==='object'&&!Array.isArray(row.value_cards)?row.value_cards as Record<string,string|number|null>:undefined})));
+   setMessages((data||[]).map(row=>({id:row.id,role:row.role as 'user'|'assistant',text:row.body,values:row.role==='assistant'&&row.value_cards&&typeof row.value_cards==='object'&&!Array.isArray(row.value_cards)?Object.fromEntries(Object.entries(row.value_cards as Record<string,unknown>).filter(([k,v])=>k!=='__table'&&(typeof v==='string'||typeof v==='number'||v===null))) as Record<string,string|number|null>:undefined,table:row.role==='assistant'?((row.value_cards as Record<string,unknown>|null)?.__table as AiResultTable|undefined):undefined})));
    setChatId(id);setShowHistory(false);
   }catch{setError('تعذر فتح المحادثة.');}
   finally{setHistoryLoading(false);}
@@ -80,9 +81,10 @@ export function NabtAiAssistant({role}:{role:Role}){
    const data=await callAi({action:'chat',question:content});
    const reply=String(data.answer||'لم أجد إجابة محددة.');
    const values=typeof data.values==='object'&&data.values?data.values as Record<string,string|number|null>:{};
-   setMessages(m=>[...m,{id:Date.now()+1,role:'assistant',text:reply,values}]);
+   const table=typeof data.table==='object'&&data.table?data.table as AiResultTable:undefined;
+   setMessages(m=>[...m,{id:Date.now()+1,role:'assistant',text:reply,values,table}]);
    setStatus(current=>current?{...current,remaining:asInt(data.remaining,current.remaining)}:current);
-   const {error:answerError}=await supabase.from('nabt_ai_chat_messages').insert({chat_id:id,user_id:userData.user.id,role:'assistant',body:reply,value_cards:values});
+   const {error:answerError}=await supabase.from('nabt_ai_chat_messages').insert({chat_id:id,user_id:userData.user.id,role:'assistant',body:reply,value_cards:table?{...values,__table:table}:values});
    if(answerError)setError('وصل الرد، لكن تعذر حفظه في سجل المحادثة.');
    await supabase.from('nabt_ai_chats').update({updated_at:new Date().toISOString()}).eq('id',id);
    await refreshChats();
@@ -115,8 +117,9 @@ export function NabtAiAssistant({role}:{role:Role}){
     </div>:<div className="nabt-ai-thread" role="log" aria-live="polite">
     {messages.map(m=><div key={m.id} className={'nabt-ai-line '+(m.role==='user'?'is-user':'is-assistant')}>
      {m.role==='assistant'&&<div className="nabt-ai-bot-small"><Sparkles size={15}/></div>}
-     <div className="nabt-ai-bubble">
+     <div className={'nabt-ai-bubble '+(m.table?'nabt-ai-bubble-wide':'')}>
       <p>{m.text}</p>
+      {m.table&&m.table.columns.length>0&&<div className="nabt-ai-table-wrap"><table className="nabt-ai-result-table"><thead><tr>{m.table.columns.map((c,i)=><th key={i}>{c}</th>)}</tr></thead><tbody>{m.table.rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell===null?'—':String(cell)}</td>)}</tr>)}</tbody></table>{m.table.total>m.table.rows.length&&<small>عرض أول {m.table.rows.length} من {m.table.total} نتيجة</small>}</div>}
       {m.values&&Object.keys(m.values).length>0&&<div className="nabt-ai-stats">{Object.entries(m.values).slice(0,6).map(([key,val])=><div key={key}><small>{({attendance_rate:'الحضور %',participation_rate:'الالتزام %',attended:'حضور',compensations:'تعويضات',eligible_sessions:'فرص الحضور',sessions:'جلسات',members:'عضوات',active:'نشطة',inactive:'معطلة',books:'كتب',completed:'مكتملة',in_progress:'قيد الدراسة',videos:'مرئيات',published:'منشورة'} as Record<string,string>)[key]||key}</small><b>{val===null?'—':String(val)}</b></div>)}</div>}
 
      </div>
