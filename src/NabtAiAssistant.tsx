@@ -46,7 +46,7 @@ export function NabtAiAssistant({role}:{role:Role}){
   try{
    const {data,error}=await supabase.from('nabt_ai_chat_messages').select('id,role,body,value_cards').eq('chat_id',id).order('created_at',{ascending:true}).order('id',{ascending:true}).limit(250);
    if(error)throw error;
-   setMessages((data||[]).map(row=>({id:row.id,role:row.role as 'user'|'assistant',text:row.body,values:row.role==='assistant'&&row.value_cards&&typeof row.value_cards==='object'&&!Array.isArray(row.value_cards)?Object.fromEntries(Object.entries(row.value_cards as Record<string,unknown>).filter(([k,v])=>k!=='__table'&&(typeof v==='string'||typeof v==='number'||v===null))) as Record<string,string|number|null>:undefined,table:row.role==='assistant'&&(row.value_cards as Record<string,unknown>|null)?.__table as AiResultTable|undefined})));
+   setMessages((data||[]).map(row=>({id:row.id,role:row.role as 'user'|'assistant',text:row.body,values:row.role==='assistant'&&row.value_cards&&typeof row.value_cards==='object'&&!Array.isArray(row.value_cards)?Object.fromEntries(Object.entries(row.value_cards as Record<string,unknown>).filter(([k,v])=>k!=='__table'&&(typeof v==='string'||typeof v==='number'||v===null))) as Record<string,string|number|null>:undefined,table:row.role==='assistant'?((row.value_cards as Record<string,unknown>|null)?.__table as AiResultTable|undefined):undefined})));
    setChatId(id);setShowHistory(false);
   }catch{setError('تعذر فتح المحادثة.');}
   finally{setHistoryLoading(false);}
