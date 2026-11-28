@@ -1,0 +1,104 @@
+-- Private, director-only educational series and their videos.
+ALTER TABLE public.video_series ADD COLUMN IF NOT EXISTS director_only boolean NOT NULL DEFAULT false;
+ALTER TABLE public.video_series DROP CONSTRAINT IF EXISTS nabt_private_series_no_groups;
+ALTER TABLE public.video_series ADD CONSTRAINT nabt_private_series_no_groups
+  CHECK (NOT director_only OR cardinality(nabt_groups)=0);
+
+DROP POLICY IF EXISTS video_series_read ON public.video_series;
+CREATE POLICY video_series_read ON public.video_series FOR SELECT TO authenticated
+USING (public.current_role()='director' OR
+       (NOT director_only AND public.nabt_can_read_groups(nabt_groups)
+        AND (published OR public.current_role()='admin')));
+
+DROP POLICY IF EXISTS video_series_staff_insert ON public.video_series;
+CREATE POLICY video_series_staff_insert ON public.video_series FOR INSERT TO authenticated
+WITH CHECK (created_by=auth.uid() AND public.nabt_can_manage_groups(nabt_groups)
+ AND (NOT director_only OR public.current_role()='director'));
+
+DROP POLICY IF EXISTS video_series_staff_update ON public.video_series;
+CREATE POLICY video_series_staff_update ON public.video_series FOR UPDATE TO authenticated
+USING (public.nabt_can_manage_groups(nabt_groups)
+ AND (NOT director_only OR public.current_role()='director'))
+WITH CHECK (public.nabt_can_manage_groups(nabt_groups)
+ AND (NOT director_only OR public.current_role()='director'));
+
+DROP POLICY IF EXISTS video_series_staff_delete ON public.video_series;
+CREATE POLICY video_series_staff_delete ON public.video_series FOR DELETE TO authenticated
+USING (public.nabt_can_manage_groups(nabt_groups)
+ AND (NOT director_only OR public.current_role()='director'));
+
+-- A video inherits private visibility from the series irrespective of its original groups.
+-- Use EXISTS, not NOT EXISTS, to avoid leaking series hidden by their own RLS.
+DROP POLICY IF EXISTS resource_videos_member_read ON public.resource_videos;
+CREATE POLICY resource_videos_member_read ON public.resource_videos FOR SELECT TO authenticated
+USING (public.current_role()='director' OR
+  ((series_id IS NULL OR EXISTS (
+    SELECT 1 FROM public.video_series vs
+    WHERE vs.id=series_id AND NOT vs.director_only
+  ))
+  AND (
+    (public.current_role()='admin' AND public.nabt_can_read_groups(nabt_groups))
+    OR (is_published AND access_status='available' AND public.nabt_can_read_groups(nabt_groups))
+  )));
+
+DROP POLICY IF EXISTS resource_videos_staff_add ON public.resource_videos;
+CREATE POLICY resource_videos_staff_add ON public.resource_videos FOR INSERT TO authenticated
+WITH CHECK (created_by=auth.uid() AND public.nabt_can_manage_groups(nabt_groups)
+ AND (series_id IS NULL OR EXISTS(
+   SELECT 1 FROM public.video_series vs WHERE vs.id=series_id
+   AND (NOT vs.director_only OR public.current_role()='director')
+ )));
+
+DROP POLICY IF EXISTS resource_videos_staff_update ON public.resource_videos;
+CREATE POLICY resource_videos_staff_update ON public.resource_videos FOR UPDATE TO authenticated
+USING (public.nabt_can_manage_groups(nabt_groups) AND
+  (series_id IS NULL OR EXISTS(
+    SELECT 1 FROM public.video_series vs WHERE vs.id=series_id
+    AND (NOT vs.director_only OR public.current_role()='director')
+  )))
+WITH CHECK (public.nabt_can_manage_groups(nabt_groups) AND
+  (series_id IS NULL OR EXISTS(
+    SELECT 1 FROM public.video_series vs WHERE vs.id=series_id
+    AND (NOT vs.director_only OR public.current_role()='director')
+  )));
+DROP POLICY IF EXISTS resource_videos_staff_delete ON public.resource_videos;
+CREATE POLICY resource_videos_staff_delete ON public.resource_videos FOR DELETE TO authenticated
+USING (public.nabt_can_manage_groups(nabt_groups) AND
+  (series_id IS NULL OR EXISTS(
+    SELECT 1 FROM public.video_series vs WHERE vs.id=series_id
+    AND (NOT vs.director_only OR public.current_role()='director')
+  )));
+
+-- Keep attached video scope consistent when switching between private and group visibility.
+CREATE OR REPLACE FUNCTION public.nabt_sync_private_series_video_groups()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+BEGIN
+ IF NEW.director_only IS DISTINCT FROM OLD.director_only THEN
+   UPDATE public.resource_videos
+   SET nabt_groups=CASE WHEN NEW.director_only THEN ARRAY[]::text[] ELSE NEW.nabt_groups END
+   WHERE series_id=NEW.id;
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS nabt_sync_private_series_video_groups_trigger ON public.video_series;
+CREATE TRIGGER nabt_sync_private_series_video_groups_trigger
+AFTER UPDATE OF director_only ON public.video_series FOR EACH ROW
+EXECUTE FUNCTION public.nabt_sync_private_series_video_groups();
+
+-- Protect legacy definer RPC, which bypasses RLS.
+CREATE OR REPLACE FUNCTION public.list_lecture_videos()
+RETURNS TABLE(id uuid,youtube_id text,title text,description text,category text,
+ is_published boolean,sort_order integer,created_at timestamptz,series_id uuid,access_status text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ SELECT v.id,
+  CASE WHEN v.access_status='available' OR public.current_role() IN ('director','admin') THEN v.youtube_id ELSE '' END,
+  v.title,v.description,v.category,v.is_published,v.sort_order,v.created_at,v.series_id,v.access_status
+ FROM public.resource_videos v
+ LEFT JOIN public.video_series s ON s.id=v.series_id
+ WHERE (v.series_id IS NULL OR s.director_only IS FALSE OR public.current_role()='director')
+   AND (public.current_role()='director'
+     OR (public.current_role()='admin' AND public.nabt_can_read_groups(v.nabt_groups))
+     OR (v.is_published AND v.access_status='available' AND public.nabt_can_read_groups(v.nabt_groups)))
+ ORDER BY v.sort_order DESC,v.created_at DESC
+$$;
+REVOKE ALL ON FUNCTION public.nabt_sync_private_series_video_groups() FROM PUBLIC,anon,authenticated;
