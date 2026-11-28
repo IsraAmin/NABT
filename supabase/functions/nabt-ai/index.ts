@@ -260,12 +260,9 @@ Deno.serve(async (req:Request)=>{
   // Gemini only classifies sanitized questions: no database records, keys, or identifying fields are sent.
   const intent=await chooseIntent(question,members,keys,config.model);
   // Never show director-only series resources to standard admins, including their aggregate counts.
-  let safeVideos=videoRows;
-  if(!director){
-   const series=await allRows(db,"video_series","id,director_only");
-   const restricted=new Set(series.filter(x=>x.director_only===true).map(x=>String(x.id)));
-   safeVideos=videoRows.filter(v=>!v.series_id||!restricted.has(String(v.series_id)));
-  }
+  const series=await allRows(db,"video_series","id,director_only,created_by");
+  const restricted=new Map(series.filter(x=>x.director_only===true).map(x=>[String(x.id),String(x.created_by||"")]));
+  const safeVideos=videoRows.filter(v=>!v.series_id||!restricted.has(String(v.series_id))||(director&&restricted.get(String(v.series_id))===uid));
   const raw=makeAnswer(intent.intent,intent.period,question,members,sessionRows as unknown as Session[],responseRows as unknown as ResponseRow[],bookRows,safeVideos,config,scope,director);
   if("memberInfoId" in raw){
    const info=raw as {memberInfoId:string;displayName:string;askPhone:boolean;askEmail:boolean;askUniversity:boolean;base:{period:string;month:string;scope:string}};
