@@ -2,9 +2,9 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.0";
 
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info","Access-Control-Allow-Methods":"POST, OPTIONS"};
 const reply=(status:number,data:Record<string,unknown>)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
-type Profile={id:string;full_name:string;role:string;active:boolean;approval_status:string;supervisor_groups:string[]|null;nabt_group:string|null;phone:string|null};
+type Profile={id:string;full_name:string;role:string;active:boolean;approval_status:string;supervisor_groups:string[]|null;nabt_group:string|null;phone:string|null;joined_at:string|null};
 type Config={enabled:boolean;model:string;admin_daily_limit:number;director_daily_limit:number;allow_member_names:boolean;allow_university:boolean;allow_phone:boolean;allow_email:boolean;key1_id:string|null;key2_id:string|null};
-type Session={id:string;session_date:string;start_time:string|null;end_time:string|null;book_id:string|null;nabt_groups:string[]|null};
+type Session={id:string;session_date:string;start_time:string|null;end_time:string|null;book_id:string|null;study_type:string;nabt_groups:string[]|null};
 type ResponseRow={session_id:string;member_id:string;response:string};
 const norm=(s:string)=>s.toLowerCase().normalize("NFKC").replace(/[\u064b-\u065f\u0670]/g,"").replace(/[أإآ]/g,"ا").replace(/ى/g,"ي").replace(/\s+/g," ").trim();
 const DATE_ZONE="Africa/Khartoum";
@@ -34,6 +34,7 @@ function scrubQuestion(question:string,members:Profile[]){
   asks_about_books:/(كتاب|كتب|المكتبه)/.test(q),
   asks_about_videos:/(فيديو|مرئيات|مرئيه)/.test(q),
   asks_about_member_contact:/(رقم|هاتف|جوال|تلفون|ايميل|بريد|جامع[هة])/.test(q),
+  wants_table:/(جدول|قائمه|قائمة|اعرض|وريني|تفاصيل|رتب|ترتيب|مقارنه|مقارنة|كل العضوات|كل الجلسات)/.test(q),
   has_member_reference:members.some(m=>norm(m.full_name).split(" ").some(part=>part.length>2&&q.includes(part))),
   mentions_previous_month:/(الشهر الماضي|الشهر الفات|الشهر السابق|الشهر اللي فات)/.test(q),
   mentions_all_time:/(كل الفتره|كل الشهور|التراكمي|من البدايه|اجمالي|الكل)/.test(q)
@@ -75,7 +76,7 @@ async function allRows(client:ReturnType<typeof createClient>,table:string,field
  throw new Error("Query range too large");
 }
 function countPeriod(date:string,month:string|null){return !month||date.startsWith(month);}
-function makeAnswer(intent:string,period:string,question:string,members:Profile[],sessions:Session[],answers:ResponseRow[],books:Record<string,unknown>[],videos:Record<string,unknown>[],config:Config,scope:string[],client:ReturnType<typeof createClient>){
+function makeAnswer(intent:string,period:string,question:string,members:Profile[],sessions:Session[],answers:ResponseRow[],books:Record<string,unknown>[],videos:Record<string,unknown>[],config:Config,scope:string[],director:boolean){
  const today=dayStamp();const clock=new Intl.DateTimeFormat("en-GB",{timeZone:DATE_ZONE,hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date());
  const month=period==="all"?null:monthTarget(period==="previous"?-1:0);
  const titlePeriod=period==="all"?"جميع الفترات":period==="previous"?"الشهر الماضي":"الشهر الحالي";
@@ -88,13 +89,17 @@ function makeAnswer(intent:string,period:string,question:string,members:Profile[
  const eligibleMembers=new Set(people.map(m=>m.id));
  const filtered=answers.filter(a=>sessionIds.has(a.session_id)&&eligibleMembers.has(a.member_id));
  const q=norm(question);
+ const tableWanted=/(جدول|قائمه|قائمة|اعرض|وريني|تفاصيل|رتب|ترتيب|مقارنه|مقارنة|الاكثر|اكثر|كل العضوات|كل الجلسات|اسماء|اسماءهم)/.test(q);
+ const scopeName=(g:string|null|undefined)=>g==="nabt1"?"نبت 1":g==="nabt2"?"نبت 2":"—";
+ const showName=(m:Profile)=>config.allow_member_names?m.full_name:"عضوة";
+ const buildTable=(columns:string[],rows:(string|number|null)[][])=>({columns,rows:rows.slice(0,60),total:rows.length});
  const found=people.filter(m=>{
   const name=norm(m.full_name);
   const parts=name.split(" ").filter(part=>part.length>=3);
   return name.length>2&&(q.includes(name)||parts.some(part=>q.split(/[^\p{L}\p{N}]+/u).some(token=>token.length>=3&&(token===part||token.startsWith(part)))));
  }).sort((a,b)=>b.full_name.length-a.full_name.length);
  const member=found.length===1?found[0]:null;
- if(found.length>1)return respond("لقيت أكثر من حساب بالاسم دا. حددي الاسم الكامل: "+(config.allow_member_names?found.slice(0,6).map(m=>m.full_name).join("، "):"أضيفي الاسم الكامل عشان أحدد العضوة."));
+ if(found.length>1)return {answer:"لقيت أكثر من حساب بالاسم دا. حددي الاسم الكامل: "+(config.allow_member_names?found.slice(0,6).map(m=>m.full_name).join("، "):"أضيفي الاسم الكامل عشان أحدد العضوة."),values:{},period:titlePeriod,month:month||"الكل",scope:""};
  const group=q.includes("نبت ٢")||q.includes("نبت 2")?"nabt2":q.includes("نبت ١")||q.includes("نبت 1")?"nabt1":null;
  const selectedMembers=(member?[member]:scopedMembers).filter(m=>!group||m.nabt_group===group);
  const selectedIds=new Set(selectedMembers.map(m=>m.id));
@@ -103,9 +108,9 @@ function makeAnswer(intent:string,period:string,question:string,members:Profile[
  const selectedResponses=filtered.filter(r=>selectedIds.has(r.member_id)&&selectedSessionsIds.has(r.session_id));
  const base={period:titlePeriod,month:month||"الكل",scope:scope.map(g=>g==="nabt1"?"نبت 1":"نبت 2").join(" و ")};
  const displayName=member&&config.allow_member_names?member.full_name:"العضوة المحددة";
- const respond=(answer:string,values:Record<string,string|number|null>={})=>({answer,values,period:base.period,month:base.month,scope:base.scope});
+ const respond=(answer:string,values:Record<string,string|number|null>={},table?:{columns:string[];rows:(string|number|null)[][];total:number})=>({answer,values,period:base.period,month:base.month,scope:base.scope,...(table?{table}:{})});
  if(intent==="member_info"){
-  if(!member)return respond("للاستعلام عن بيانات عضوة، اكتبي اسمها الكامل كما هو مسجل في نَبْت.");
+  if(!member)return respond("حددي اسم العضوة التي تريدين الاستعلام عن بياناتها، ويمكنك كتابة الاسم الأول إذا كان مميزاً.");
   const askPhone=/(رقم|هاتف|جوال|تلفون)/.test(q),askEmail=/(ايميل|بريد)/.test(q),askUniversity=/(جامع[هة])/.test(q);
   if(askPhone&&!config.allow_phone)return respond("السوبر أدمن لم يسمح للمساعد بعرض أرقام الهواتف.");
   if(askEmail&&!config.allow_email)return respond("عرض البريد الإلكتروني غير مسموح في إعدادات المساعد.");
@@ -116,12 +121,17 @@ function makeAnswer(intent:string,period:string,question:string,members:Profile[
  }
  if(intent==="members"){
   const active=selectedMembers.filter(m=>m.active!==false).length;
-  return respond("عدد العضوات ضمن النطاق المحدد: "+selectedMembers.length+"، منهن "+active+" حساباً نشطاً.",{members:selectedMembers.length,active,inactive:selectedMembers.length-active});
+  const rows=selectedMembers.map(m=>[showName(m),scopeName(m.nabt_group),m.active?"نشط":"غير نشط",m.role==="director"?"مديرة":m.role==="admin"?"أدمن":"عضوة",m.joined_at||"—"]);
+  return respond("عدد الحسابات ضمن النطاق المحدد: "+selectedMembers.length+"، منها "+active+" حساباً نشطاً.",{members:selectedMembers.length,active,inactive:selectedMembers.length-active},tableWanted&&config.allow_member_names?buildTable(["الاسم","المجموعة","الحالة","الدور","تاريخ الانضمام"],rows):undefined);
  }
- if(intent==="sessions")return respond("عدد الجلسات المنتهية في "+titlePeriod+": "+selectedSessions.length+" جلسة.",{sessions:selectedSessions.length});
+ if(intent==="sessions"){
+  const rows=[...selectedSessions].sort((a,b)=>b.session_date.localeCompare(a.session_date)).map(x=>[x.session_date,x.study_type||"—",x.start_time?.slice(0,5)||"—",x.end_time?.slice(0,5)||"—"]);
+  return respond("عدد الجلسات المنتهية في "+titlePeriod+": "+selectedSessions.length+" جلسة.",{sessions:selectedSessions.length},tableWanted?buildTable(["التاريخ","نوع الدراسة","البداية","النهاية"],rows):undefined);
+ }
  if(intent==="compensations"){
   const n=selectedResponses.filter(r=>r.response==="compensated").length;
-  return respond((member?"التعويضات المسجلة لـ "+displayName:"عدد التعويضات المسجلة")+" في "+titlePeriod+": "+n+" تعويضاً.",{compensations:n,attended:selectedResponses.filter(r=>r.response==="attended").length});
+  const rows=selectedMembers.map(m=>[showName(m),scopeName(m.nabt_group),selectedResponses.filter(r=>r.member_id===m.id&&r.response==="compensated").length]).sort((a,b)=>Number(b[2])-Number(a[2]));
+  return respond((member?"التعويضات المسجلة لـ "+displayName:"عدد التعويضات المسجلة")+" في "+titlePeriod+": "+n+" تعويضاً.",{compensations:n,attended:selectedResponses.filter(r=>r.response==="attended").length},tableWanted&&config.allow_member_names?buildTable(["الاسم","المجموعة","التعويضات"],rows):undefined);
  }
  if(intent==="attendance"){
   const rates=selectedMembers.map(m=>{
@@ -130,20 +140,23 @@ function makeAnswer(intent:string,period:string,question:string,members:Profile[
    const response=selectedResponses.filter(r=>r.member_id===m.id&&ids.has(r.session_id));
    const attended=new Set(response.filter(r=>r.response==="attended").map(r=>r.session_id));
    const compensated=new Set(response.filter(r=>r.response==="compensated").map(r=>r.session_id).filter(id=>!attended.has(id)));
-   return {total:relevant.length,attended:attended.size,compensated:compensated.size,rate:relevant.length?Math.round((attended.size+compensated.size)*100/relevant.length):null};
+   return {person:m,total:relevant.length,attended:attended.size,compensated:compensated.size,rate:relevant.length?Math.round((attended.size+compensated.size)*100/relevant.length):null};
   });
   const total=rates.reduce((v,r)=>v+r.total,0),attended=rates.reduce((v,r)=>v+r.attended,0),compensated=rates.reduce((v,r)=>v+r.compensated,0);
   const attendanceRate=total?Math.round(attended*100/total):null;
   const engagementRate=total?Math.round((attended+compensated)*100/total):null;
-  return respond((member?"إحصائيات "+displayName:"إحصائيات الحضور")+" في "+titlePeriod+": "+(attendanceRate===null?"لا توجد جلسات مكتملة للحساب.":"الحضور الفعلي "+attendanceRate+"%، والالتزام باحتساب التعويض "+engagementRate+"%.")+" (الحضور "+attended+"، التعويض "+compensated+" من "+total+" فرصة حضور).",{attendance_rate:attendanceRate,participation_rate:engagementRate,attended,compensations:compensated,eligible_sessions:total});
+  const rows=rates.map(r=>[showName(r.person),scopeName(r.person.nabt_group),r.total,r.attended,r.compensated,r.total?Math.round(100*r.attended/r.total)+"%":"—"]).sort((a,b)=>Number(b[3])-Number(a[3]));
+  return respond((member?"إحصائيات "+displayName:"إحصائيات الحضور")+" في "+titlePeriod+": "+(attendanceRate===null?"لا توجد جلسات مكتملة للحساب.":"الحضور الفعلي "+attendanceRate+"%، والالتزام باحتساب التعويض "+engagementRate+"%.")+" (الحضور "+attended+"، التعويض "+compensated+" من "+total+" فرصة حضور).",{attendance_rate:attendanceRate,participation_rate:engagementRate,attended,compensations:compensated,eligible_sessions:total},tableWanted&&config.allow_member_names?buildTable(["الاسم","المجموعة","الجلسات","الحضور","التعويض","نسبة الحضور"],rows):undefined);
  }
  if(intent==="books"){
-  const scoped=books.filter(b=>withGroup(b.nabt_groups as string[]|null,scope)||!Array.isArray(b.nabt_groups));
-  return respond("المكتبة تحتوي على "+scoped.length+" كتاباً متاحاً للنطاق المحدد، منها "+scoped.filter(b=>b.status==="completed").length+" مكتملة.",{books:scoped.length,completed:scoped.filter(b=>b.status==="completed").length,in_progress:scoped.filter(b=>b.status==="in_progress").length});
+  const scoped=books.filter(b=>director||withGroup(b.nabt_groups as string[]|null,scope));
+  const rows=scoped.map(b=>[String(b.title||"—"),String(b.author||"—"),String(b.status||"—")]);
+  return respond("المكتبة تحتوي على "+scoped.length+" كتاباً متاحاً للنطاق المحدد، منها "+scoped.filter(b=>b.status==="completed").length+" مكتملة.",{books:scoped.length,completed:scoped.filter(b=>b.status==="completed").length,in_progress:scoped.filter(b=>b.status==="in_progress").length},tableWanted?buildTable(["الكتاب","المؤلف","الحالة"],rows):undefined);
  }
  if(intent==="videos"){
-  const scoped=videos.filter(v=>withGroup(v.nabt_groups as string[]|null,scope)||!Array.isArray(v.nabt_groups));
-  return respond("عدد المرئيات في نطاقك "+scoped.length+"، المنشور منها "+scoped.filter(v=>v.is_published).length+".",{videos:scoped.length,published:scoped.filter(v=>v.is_published).length});
+  const scoped=videos.filter(v=>director||withGroup(v.nabt_groups as string[]|null,scope));
+  const rows=scoped.map(v=>[String(v.title||"—"),String(v.category||"عام"),v.is_published?"منشور":"غير منشور"]);
+  return respond("عدد المرئيات في نطاقك "+scoped.length+"، المنشور منها "+scoped.filter(v=>v.is_published).length+".",{videos:scoped.length,published:scoped.filter(v=>v.is_published).length},tableWanted?buildTable(["المرئية","التصنيف","الحالة"],rows):undefined);
  }
  return respond("ملخص "+titlePeriod+": "+scopedMembers.length+" عضوة، "+activeSessions.length+" جلسة منتهية، "+filtered.filter(r=>r.response==="attended").length+" حالة حضور، و"+filtered.filter(r=>r.response==="compensated").length+" تعويض.",{members:scopedMembers.length,sessions:activeSessions.length,attended:filtered.filter(r=>r.response==="attended").length,compensations:filtered.filter(r=>r.response==="compensated").length});
 }
@@ -212,16 +225,23 @@ Deno.serve(async (req:Request)=>{
  if(!claimed)return reply(429,{error:"اكتمل عدد الأسئلة اليوم.",remaining:0});
  try{
   const [memberRows,sessionRows,responseRows,bookRows,videoRows]=await Promise.all([
-   allRows(db,"profiles","id,full_name,role,active,approval_status,supervisor_groups,nabt_group,phone"),
-   allRows(db,"sessions","id,session_date,start_time,end_time,book_id,nabt_groups"),
+   allRows(db,"profiles","id,full_name,role,active,approval_status,supervisor_groups,nabt_group,phone,joined_at"),
+   allRows(db,"sessions","id,session_date,start_time,end_time,book_id,nabt_groups,study_type"),
    allRows(db,"session_responses","session_id,member_id,response"),
-   allRows(db,"books","id,title,status,nabt_groups"),
-   allRows(db,"resource_videos","id,is_published,nabt_groups")
+   allRows(db,"books","id,title,author,status,nabt_groups"),
+   allRows(db,"resource_videos","id,title,category,is_published,nabt_groups,series_id")
   ]);
   const members=(memberRows as unknown as Profile[]).filter(m=>m.nabt_group&&scope.includes(m.nabt_group)&&m.approval_status==="approved");
   // Gemini only classifies sanitized questions: no database records, keys, or identifying fields are sent.
   const intent=await chooseIntent(question,members,keys,config.model);
-  const raw=makeAnswer(intent.intent,intent.period,question,members,sessionRows as unknown as Session[],responseRows as unknown as ResponseRow[],bookRows,videoRows,config,scope,db);
+  // Never show director-only series resources to standard admins, including their aggregate counts.
+  let safeVideos=videoRows;
+  if(!director){
+   const series=await allRows(db,"video_series","id,director_only");
+   const restricted=new Set(series.filter(x=>x.director_only===true).map(x=>String(x.id)));
+   safeVideos=videoRows.filter(v=>!v.series_id||!restricted.has(String(v.series_id)));
+  }
+  const raw=makeAnswer(intent.intent,intent.period,question,members,sessionRows as unknown as Session[],responseRows as unknown as ResponseRow[],bookRows,safeVideos,config,scope,director);
   if("memberInfoId" in raw){
    const info=raw as {memberInfoId:string;displayName:string;askPhone:boolean;askEmail:boolean;askUniversity:boolean;base:{period:string;month:string;scope:string}};
    const member=members.find(m=>m.id===info.memberInfoId);
