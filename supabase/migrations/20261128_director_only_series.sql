@@ -102,3 +102,14 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
  ORDER BY v.sort_order DESC,v.created_at DESC
 $$;
 REVOKE ALL ON FUNCTION public.nabt_sync_private_series_video_groups() FROM PUBLIC,anon,authenticated;
+
+-- Progress records must not reveal video IDs belonging to private series.
+DROP POLICY IF EXISTS progress_self_read ON public.video_watch_progress;
+CREATE POLICY progress_self_read ON public.video_watch_progress FOR SELECT TO authenticated
+USING (
+ public.current_role()='director'
+ OR (
+  EXISTS (SELECT 1 FROM public.resource_videos visible_video WHERE visible_video.id=video_id)
+  AND (member_id=auth.uid() OR public.current_role()='admin')
+ )
+);
