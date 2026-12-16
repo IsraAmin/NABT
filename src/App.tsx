@@ -540,7 +540,7 @@ async function saveSeries(e:FormEvent){
  async function verifyEmailLoginCode(e:FormEvent){
   e.preventDefault();if(!supabase||saving)return;
   const token=emailLoginCode.trim();
-  if(!/^\\d{6,8}$/.test(token))return setNotice('أدخلي رمز التحقق المرسل إلى بريدك (6 إلى 8 أرقام).');
+  if(!/^\d{6,8}$/.test(token))return setNotice('أدخلي رمز التحقق المرسل إلى بريدك (6 إلى 8 أرقام).');
   setSaving(true);setNotice('');
   try{
    const {error}=await supabase.auth.verifyOtp({email:email.trim(),token,type:'email'});
