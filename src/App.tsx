@@ -483,7 +483,28 @@ async function saveSeries(e:FormEvent){
  useEffect(()=>{if(!uid||!supabase){setProfile(null);setProfileLoading(false);setProfileError(false);return;}let active=true;setProfileLoading(true);setProfileError(false);supabase.from('profiles').select('id,full_name,role,active,approval_status,nabt_group,supervisor_groups,password_setup_required').eq('id',uid).single().then(({data,error})=>{if(!active)return;setProfile(data as Profile|null);setProfileError(Boolean(error||!data));setProfileLoading(false);},()=>{if(!active)return;setProfileError(true);setProfileLoading(false);});return()=>{active=false;};},[uid,profileRetry]);
  useEffect(()=>{if(profile)void reload();},[profile,reload]);
  useEffect(()=>{if(!profile||!['director','admin'].includes(profile.role)||!supabase)return;supabase.rpc('nabt_member_avatars').then(({data})=>{const imgs:Record<string,string>={};for(const item of data||[]){if(item.avatar_url)imgs[item.member_id]=item.avatar_url;}setMemberAvatars(imgs);});},[profile]);
- async function login(e:FormEvent){e.preventDefault();if(!supabase)return setNotice('لم يكتمل إعداد الاتصال');setSaving(true);const {data,error}=await supabase.auth.signInWithPassword({email,password});if(error){setNotice('تعذر تسجيل الدخول: تحققي من البريد وكلمة المرور');setSaving(false);return;}if(data.user){const result=await supabase.from('profiles').select('approval_status,active').eq('id',data.user.id).single();if(!result.error&&result.data&&(result.data.approval_status!=='approved'||result.data.active===false)){await supabase.auth.signOut();setNotice(result.data.approval_status==='rejected'?'تم رفض طلب الانضمام. تواصلي مع المديرة.':result.data.approval_status==='pending'?'طلبك بانتظار موافقة المديرة. لا يمكن الدخول حاليًا.':'حسابك غير نشط. تواصلي مع المديرة.');setSaving(false);return;}}setNotice('');setSaving(false);}
+ async function login(e:FormEvent){
+  e.preventDefault();
+  if(!supabase)return setNotice('لم يكتمل إعداد الاتصال');
+  const normalizedEmail=email.trim();
+  if(!normalizedEmail||!password)return setNotice('أدخلي البريد الإلكتروني وكلمة المرور أولاً.');
+  setSaving(true);setNotice('');
+  const {data,error}=await supabase.auth.signInWithPassword({email:normalizedEmail,password});
+  if(error){
+   const code=String(error.code||'').toLowerCase();
+   const message=String(error.message||'');
+   let explanation='تعذّر تسجيل الدخول. جربي مرة أخرى، وإذا استمرت المشكلة استخدمي رابط إعادة تعيين كلمة المرور.';
+   if(code==='invalid_credentials'||/invalid login credentials|invalid credentials/i.test(message))
+    explanation='لم تقبل خدمة الدخول البريد الإلكتروني أو كلمة المرور. تأكدي من البريد المسجل، أو استخدمي «نسيت كلمة المرور؟» لتعيين كلمة جديدة.';
+   else if(code==='email_not_confirmed'||/email not confirmed/i.test(message))
+    explanation='البريد لم يتم تأكيده لدى خدمة الحسابات. استخدمي «إعادة إرسال رابط التفعيل» أو تواصلي مع الإدارة.';
+   else if(error.status===429||/rate limit|too many requests/i.test(message))
+    explanation='توجد محاولات تسجيل دخول كثيرة. انتظري قليلاً قبل المحاولة مجدداً.';
+   else if(/failed to fetch|networkerror|network request failed|fetch failed|load failed/i.test(message))
+    explanation='تعذر الاتصال بخدمة تسجيل الدخول. تحققي من الإنترنت وجربي تحديث الصفحة.';
+   setNotice(explanation);
+   setSaving(false);return;
+  }if(data.user){const result=await supabase.from('profiles').select('approval_status,active').eq('id',data.user.id).single();if(!result.error&&result.data&&(result.data.approval_status!=='approved'||result.data.active===false)){await supabase.auth.signOut();setNotice(result.data.approval_status==='rejected'?'تم رفض طلب الانضمام. تواصلي مع المديرة.':result.data.approval_status==='pending'?'طلبك بانتظار موافقة المديرة. لا يمكن الدخول حاليًا.':'حسابك غير نشط. تواصلي مع المديرة.');setSaving(false);return;}}setNotice('');setSaving(false);}
  async function resendConfirmation(){if(!supabase)return;if(!email.trim())return setNotice('اكتبي البريد الإلكتروني أولًا ثم اضغطي إعادة إرسال رابط التفعيل.');setSaving(true);setNotice('');const {error}=await supabase.auth.resend({type:'signup',email:email.trim(),options:{emailRedirectTo:window.location.origin+import.meta.env.BASE_URL}});setNotice(error?'تعذر إرسال الرابط: '+authConnectionError(emailError(error.message)):'إذا كان البريد مسجّلًا وينتظر التأكيد، ستصلك رسالة جديدة. تحققي من البريد والرسائل غير المرغوبة.');setSaving(false);}
 
  async function requestPasswordReset(){
